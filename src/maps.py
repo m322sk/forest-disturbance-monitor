@@ -10,11 +10,13 @@ from pyproj import Geod, Transformer
 
 
 def read_raster(name):
+    """Читает каналы GeoTIFF с маской пропусков и параметрами его сетки."""
     with rasterio.open(Path("data") / f"{name}.tif") as dataset:
         return dataset.read(masked=True), dataset.profile
 
 
 def write_mask(name, mask, profile):
+    """Сохраняет маску в сетке исходного снимка со значением пропуска 255."""
     metadata = dict(profile, count=1, dtype="uint8", nodata=255,
                     compress="deflate")
     with rasterio.open(Path("results") / name, "w", **metadata) as dataset:
@@ -37,6 +39,7 @@ def row_areas(profile):
 
 
 def center(profile):
+    """Возвращает широту и долготу центра окна в WGS 84."""
     xy = profile["transform"] * (profile["width"] / 2, profile["height"] / 2)
     to_wgs = Transformer.from_crs(profile["crs"], 4326, always_xy=True)
     lon, lat = to_wgs.transform(*xy)
@@ -53,6 +56,7 @@ def rgb_images(images, bands):
 
 
 def draw_maps(images, titles, overlays, legend, heading, filename):
+    """Накладывает маски на снимки и сохраняет панели с общей легендой."""
     fig, axes = plt.subplots(1, len(images), figsize=(12, 4.7))
     for ax, image, title, layers in zip(axes, images, titles, overlays):
         ax.imshow(image, interpolation="nearest")

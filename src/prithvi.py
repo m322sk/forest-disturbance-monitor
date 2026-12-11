@@ -32,6 +32,7 @@ def check_weights(path):
 
 
 def weights_path():
+    """Проверяет локальные веса или скачивает закреплённую версию модели."""
     path = Path(os.environ.get("PRITHVI_WEIGHTS", "weights/burn.pth"))
     if path.exists() or "PRITHVI_WEIGHTS" in os.environ:
         check_weights(path)
@@ -94,19 +95,21 @@ class BurnScarModel(nn.Module):
         self.decode_head.conv_seg = nn.Conv2d(256, 2, 1)
 
     def forward(self, image):
+        """Переводит спектральные каналы в карту оценок двух классов."""
         encoder = self.backbone
         patches = encoder.patch_embed.proj(image).flatten(2).transpose(1, 2)
         tokens = torch.cat((encoder.cls_token, patches), dim=1)
         features = encoder.norm(encoder.blocks(tokens + encoder.pos_embed))
+        # Из 197 токенов первый (CLS) описывает всё окно. Остальные 196
+        # соответствуют участкам снимка и образуют сетку 14 × 14.
         grid = features[:, 1:].transpose(1, 2).reshape(-1, 768, 14, 14)
-        return self.decode_head.conv_seg(self.decode_head.convs(self.neck(grid)))
+        # Четыре слоя увеличивают каждую сторону вдвое: 14 × 16 = 224.
+        decoded = self.decode_head.convs(self.neck(grid))
+        return self.decode_head.conv_seg(decoded)
 
 
-@torch.inference_mode()
-def predict_burn(image, valid):
-    """Возвращает 0 (фон), 1 (гарь) или 255 (нет наблюдения)."""
-    if image.shape != (6, 224, 224) or valid.shape != (224, 224):
-        raise ValueError("Ожидается шестиканальное окно 224 × 224 пикселя.")
+def load_model():
+    """Один раз загружает проверенные веса для всей серии снимков."""
     torch.set_num_threads(min(4, torch.get_num_threads()))
     # В файле сохранены также скаляры NumPy из метаданных обучения.
     permitted = [(scalar, "numpy.core.multiarray.scalar"),
@@ -120,6 +123,16 @@ def predict_burn(image, valid):
              if not k.startswith("auxiliary_head.")}
     model.load_state_dict(state, strict=True, assign=True)
     model.eval()
+    return model
+
+
+@torch.inference_mode()
+def predict_burn(image, valid, model=None):
+    """Возвращает 0 (фон), 1 (гарь) или 255 (нет наблюдения)."""
+    if image.shape != (6, 224, 224) or valid.shape != (224, 224):
+        raise ValueError("Ожидается шестиканальное окно 224 × 224 пикселя.")
+    if model is None:
+        model = load_model()
     bands = torch.tensor(np.where(valid, image, 0), dtype=torch.float32)
     bands -= torch.tensor(MEAN)[:, None, None]
     bands /= torch.tensor(STD)[:, None, None]
